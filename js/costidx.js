@@ -34,6 +34,11 @@
   // 재질 기호(공백·하이픈·점 뺀 대문자) → 계열. 위에서부터 먼저 맞는 것.
   var MAT_RULES = [
     [/^(SCM|SCR|SNCM|SNC|SACM|SMN)\d{3}H?$|^41\d{2}H?$|^42CRMO4$|^SCM\d{3}H?QT$/, 'alloy'],
+    // 규격 칸의 묶음 표기(SMxxC · SCRxxx · STSxxx)는 「계열」이다 — 개별 재질과 같다고 보지 않는다
+    [/^(SCM|SCR|SNCM|SNC)X{3}H?$/, 'alloy'],
+    [/^SM?X{2}C$/, 'carbon'],
+    [/^(SUS|STS)X{3}L?$/, 'sts'],
+    [/^Q(195|215|235|275|345|355)[A-E]?B?$/, 'hot'],
     [/^SM?\d{2}C$|^S\d{2}CK$|^C\d{2}E?$|^10\d{2}$/, 'carbon'],
     [/^(SS|SM|SMA|SHN|SN)\d{3}[A-C]?$|^SPH[CDE]$|^SAPH\d{3}$/, 'hot'],
     [/^SPC[CDE]N?$|^SPFC\d{3}$/, 'cold'],
@@ -101,6 +106,35 @@
     up = String(up || '').toUpperCase();
     for (var k = 0; k < KW.length; k++) if (KW[k][1].test(up)) return KW[k][0];
     return '';
+  }
+  /** 재질 기호를 비교용 표준 표기로 — SCM440H → SCM440, S45C → SM45C, SUS304 · 304 → STS304 */
+  function canonGrade(k, fam) {
+    k = compact(k);
+    if (fam === 'alloy') k = k.replace(/QT$/, '').replace(/(\d{3}|X{3})H$/, '$1');
+    if (fam === 'carbon') { var m = /^SM?(\d{2}|XX)C$/.exec(k); if (m) k = 'SM' + m[1] + 'C'; }
+    if (fam === 'sts') { var m2 = /^(?:SUS|STS)?(\d{3}|XXX)(L?)$/.exec(k); if (m2) k = 'STS' + m2[1] + m2[2]; }
+    return k;
+  }
+  /** 원소재 이름의 대표 재질 기호(비교용). 낱말로만 알아본 재질(「특수강봉강」)은 기호가 없다 */
+  function gradeOf(s) {
+    var m = normMaterial(s);
+    return m.by === '재질 기호' ? canonGrade(m.key, m.family) : '';
+  }
+  /** 글자(Index 규격 칸) 안의 재질 기호 전부 — 「SS275 마환봉 Φ31~80」 → [SS275], 「STS 304 CR」 → [STS304] */
+  function gradeTokens(text) {
+    var up = String(text == null ? '' : text).toUpperCase().replace(/[（]/g, '(').replace(/[）]/g, ')');
+    var tokens = up.split(/[\s,()\/·]+/).filter(Boolean), tries = tokens.map(compact), out = [];
+    for (var i = 0; i + 1 < tokens.length; i++) tries.push(compact(tokens[i] + tokens[i + 1]));
+    tries.forEach(function (t) {
+      if (/^\d+(\.\d+)?(MM|T)?$/.test(t)) return;          // 치수(2.0mm · 100)는 재질이 아니다
+      for (var r = 0; r < MAT_RULES.length; r++) if (MAT_RULES[r][0].test(t)) {
+        var g = canonGrade(t, MAT_RULES[r][1]);
+        if (out.indexOf(g) < 0) out.push(g);
+        break;
+      }
+    });
+    // 「STS 304」 처럼 짝으로 읽힌 것이 있으면 숫자만 읽힌 304 → STS304 는 이미 같은 값이다
+    return out;
   }
   /** Index 열 이름 → 계열. 재질 기호가 있으면 그것, 없으면 낱말. 모르면 '' */
   function indexFamily(name) {
@@ -345,6 +379,186 @@
     return { series: series, issues: issues };
   }
 
+  /* ───────────── 통합문서(머리 블록) 형식 ─────────────
+   * 실무 원자재 가격 통합문서: 1행 제목, A열 낱말(Item · 지역 · 기준 · 단위 · 규격 · 출처 · 상세출처 · 주소)이 붙은 머리 블록,
+   * 그 아래 최신 월이 위인 데이터(A=연 · B=월 · C=분기, 또는 A=「2026-5」). 값 열 사이에 전월 대비 증감률 열이 끼어 있다.
+   * 품목명은 가로 병합이라 그룹 첫 열에만 있다 — 오른쪽 열은 물려받는다. 단위가 적힌 열만 Index 후보다. */
+
+  var LABELS = { 'ITEM': 'item', '품목': 'item', '품명': 'item', '지역': 'region', '국가': 'region', '기준': 'basis', '단위': 'unit', '규격': 'spec', '출처': 'source', '상세출처': 'detail', '주소': 'url', 'URL': 'url', 'LINK': 'url' };
+  function cellText(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); }
+  function labelOf(v) { return LABELS[cellText(v).replace(/\s/g, '').toUpperCase()] || ''; }
+  function yearOf(v) {
+    if (typeof v === 'number') return v > 1900 && v < 2200 && v === Math.floor(v) ? v : null;
+    var m = /^(\d{4})\s*년?$/.exec(cellText(v)); return m ? +m[1] : null;
+  }
+  function monthOf(v) {
+    if (typeof v === 'number') return v >= 1 && v <= 12 && v === Math.floor(v) ? v : null;
+    var m = /^(\d{1,2})\s*월$/.exec(cellText(v)); return m && +m[1] >= 1 && +m[1] <= 12 ? +m[1] : null;
+  }
+  var QUARTER = /^\d{2}\.\s*[1-4]\s*Q$/i;
+  function colLetter(c) { var s = ''; c++; while (c > 0) { var r = (c - 1) % 26; s = String.fromCharCode(65 + r) + s; c = Math.floor((c - 1) / 26); } return s; }
+  function sheetKind(name, title) {
+    var t = name + ' ' + title;
+    if (/환율|EXCHANGE/i.test(t)) return 'fx';
+    if (/PMI|PPI|운임|BDI|물가|경기/i.test(t)) return 'macro';
+    return 'material';
+  }
+
+  /** 데이터 행의 달 — { m, width } . 연이 위 행에만 있으면(세로 병합) carry 로 물려받는다 */
+  function rowMonth(row, carry) {
+    var a = row[0], b = row[1], y = yearOf(a), mo = monthOf(b);
+    if (mo && (y || (carry && cellText(a) === ''))) return { m: mOf(y || carry, mo), y: y || carry, width: 2 };
+    if (typeof a === 'string' && !y) { var pm = parseMonth(a); if (pm) return { m: pm, width: 1 }; }
+    return null;
+  }
+
+  /** 머리 블록 형식인지 보고 열마다 이름 · 단위 · 출처 · 역할을 정한다. 형식이 아니면 { ok:false } */
+  function inspectBlock(aoa, sheetName) {
+    aoa = aoa || [];
+    var first = -1, labels = {}, width = 0, carry = null;
+    for (var r = 0; r < Math.min(aoa.length, 40); r++) {
+      var row = aoa[r] || [];
+      width = Math.max(width, row.length);
+      var lb = labelOf(row[0]);
+      if (lb && labels[lb] == null && first < 0) { labels[lb] = r; continue; }
+      if (rowMonth(row, null)) { first = r; break; }
+    }
+    if (first < 0) return { ok: false, error: '데이터 행(연·월 또는 날짜)을 찾지 못했습니다' };
+    var first2 = rowMonth(aoa[first], null);
+    if (!Object.keys(labels).length && first2.width === 1) return { ok: false, error: '머리 블록이 없는 단순 표' };
+    for (r = first; r < aoa.length; r++) width = Math.max(width, (aoa[r] || []).length);
+    var dw = first2.width, title = '';
+    for (r = 0; r < first; r++) if (!labelOf((aoa[r] || [])[0]) && cellText((aoa[r] || [])[0])) { title = cellText(aoa[r][0]); break; }
+    if (labels.item == null && labels.region == null) {   // Item · 지역 줄이 모두 없으면 글자가 있는 마지막 머리 줄을 이름 줄로
+      for (r = first - 1; r >= 0; r--) { var hr = aoa[r] || []; if (hr.slice(dw).some(function (c) { return cellText(c); })) { labels.item = r; break; } }
+    }
+    var kind = sheetKind(sheetName || '', title);
+    var get = function (key, c) { return labels[key] == null ? '' : cellText((aoa[labels[key]] || [])[c]); };
+    var data = aoa.slice(first);
+    var cols = [], skipped = { rate: 0, quarter: 0, empty: 0 }, groupStart = dw, lastItem = '';
+    for (var c = dw; c < width; c++) {
+      var own = get('item', c);
+      if (own) { groupStart = c; lastItem = own; }
+      var vals = data.map(function (row) { return (row || [])[c]; }).filter(function (v) { return v !== '' && v != null; });
+      var q = vals.filter(function (v) { return QUARTER.test(cellText(v)); }).length;
+      var nums = vals.filter(function (v) { return parseVal(v) != null; }).length;
+      if (vals.length && q >= vals.length * 0.6) { skipped.quarter++; continue; }
+      if (!nums) { skipped.empty++; continue; }
+      var unit = get('unit', c);
+      var name0 = own || lastItem;
+      var named = own || get('region', c);
+      if (labels.unit != null ? !unit : !named) { skipped.rate++; continue; }   // 단위(단위 줄이 없으면 이름)가 빈 숫자 열 = 증감률
+      var inh = function (key) { var v = get(key, c); for (var k = c - 1; !v && k >= groupStart; k--) v = get(key, k); return v; };
+      var o = { sheet: sheetName || '', col: c, letter: colLetter(c), item: name0, region: inh('region'), basis: inh('basis'), unit: unit, spec: inh('spec'), source: inh('source'), detail: inh('detail'), url: inh('url'), nums: nums, filled: vals.length };
+      o.name = [o.item, o.spec, o.basis, o.region, o.unit].filter(Boolean).join(' · ');
+      o.grades = gradeTokens(o.spec);
+      var fm = normMaterial(o.spec);
+      o.family = fm.family || indexFamily(o.item) || '';
+      o.inhouse = /구매팀|사내|구매가|자사/.test(o.source + ' ' + o.detail);
+      o.kind = kind;
+      o.role = kind !== 'material' ? 'skip' : (o.inhouse ? 'ref' : 'index');
+      o.why = kind === 'fx' ? '환율 — 원화 환산에만 씀' : kind === 'macro' ? '재료 가격이 아님 — 참고 계열로 바꿀 수 있음' : (o.inhouse ? '사내 구매가 — 참고 계열(매칭 비교만)' : '');
+      cols.push(o);
+    }
+    // 같은 품목 · 규격 · 지역에 원화 열이 있으면 외화 열은 기본 「쓰지 않음」(비철의 USD/ton ↔ KRW/kg 환산 짝)
+    cols.forEach(function (o) {
+      if (o.role !== 'index' || /^KRW/i.test(o.unit)) return;
+      var twin = cols.filter(function (x) { return x !== o && x.item === o.item && x.spec === o.spec && x.region === o.region && /^KRW/i.test(x.unit); })[0];
+      if (twin) { o.role = 'skip'; o.why = '같은 품목의 원화 열(' + twin.unit + ')을 우선 — 바꿀 수 있음'; }
+    });
+    var months = [];
+    carry = null;
+    data.forEach(function (row) { var rm = rowMonth(row || [], carry); if (rm) { if (rm.y) carry = rm.y; months.push(rm.m); } });
+    return {
+      ok: true, kind: 'block', sheet: sheetName || '', sheetKind: kind, title: title, firstRow: first, dateWidth: dw, labels: labels, columns: cols, skipped: skipped,
+      newestFirst: months.length > 1 && months[0] > months[months.length - 1],
+      firstMonth: months.slice().sort()[0] || '', lastMonth: months.slice().sort().pop() || '', rows: months.length
+    };
+  }
+
+  /** 머리 블록 시트 → 월 단위 계열(meta 에 품목 · 규격 · 기준 · 지역 · 단위 · 출처를 담는다). 역할이 skip 인 열도 돌려준다(환율 환산용) */
+  function buildBlockSeries(aoa, blk, file) {
+    var issues = [], acc = blk.columns.map(function () { return {}; }), carry = null;
+    for (var r = blk.firstRow; r < aoa.length; r++) {
+      var row = aoa[r] || [];
+      var rm = rowMonth(row, carry);
+      if (!rm) {
+        if (row.slice(blk.dateWidth).some(function (v) { return parseVal(v) != null; })) issues.push({ row: r + 1, msg: blk.sheet + ' ' + (r + 1) + '행 날짜를 읽지 못해 뺐습니다' });
+        continue;
+      }
+      if (rm.y) carry = rm.y;
+      blk.columns.forEach(function (c, k) {
+        var raw = row[c.col], v = parseVal(raw);
+        if (v == null) { if (c.role !== 'skip' && cellText(raw) !== '') issues.push({ row: r + 1, col: c.name, msg: blk.sheet + ' · ' + c.name + ' ' + rm.m + ' 값이 숫자가 아님(' + cellText(raw) + ')' }); return; }
+        (acc[k][rm.m] = acc[k][rm.m] || []).push(v);
+      });
+    }
+    var series = blk.columns.map(function (c, k) {
+      var pts = Object.keys(acc[k]).sort().map(function (m) { var a = acc[k][m]; return { m: m, v: a.reduce(function (s, x) { return s + x; }, 0) / a.length }; });
+      return {
+        name: c.name, family: c.family, role: c.role, col: c.col, points: pts, grades: c.grades,
+        source: (file ? file + ' / ' : '') + '시트 ' + blk.sheet + ' / ' + c.letter + '열',
+        meta: { sheet: blk.sheet, kind: c.kind, item: c.item, spec: c.spec, basis: c.basis, region: c.region, unit: c.unit, source: c.source, detail: c.detail, url: c.url, inhouse: c.inhouse, letter: c.letter }
+      };
+    });
+    return { series: series, issues: issues };
+  }
+
+  /** 통합문서 전체 확인 — 시트마다 머리 블록 형식이면 inspectBlock, 아니면 단순 표(inspectSheet). 이름이 겹치면 시트 이름을 붙인다 */
+  function inspectBook(book) {
+    var sheets = [], seen = {};
+    (book.names || Object.keys(book.sheets)).forEach(function (n) {
+      var aoa = book.sheets[n], b = inspectBlock(aoa, n);
+      if (!b.ok) {
+        var s = inspectSheet(aoa);
+        if (!s.ok) { sheets.push({ ok: false, sheet: n, error: s.error }); return; }
+        s.kind = 'simple'; s.sheet = n; s.sheetKind = sheetKind(n, '');
+        s.columns.forEach(function (c) { c.sheet = n; c.letter = colLetter(c.col); c.kind = s.sheetKind; c.grades = gradeTokens(c.name); });
+        b = s;
+      }
+      sheets.push(b);
+    });
+    sheets.forEach(function (sh) { (sh.columns || []).forEach(function (c) { if (c.role === 'date') return; if (seen[c.name]) c.name = c.name + ' [' + sh.sheet + ']'; seen[c.name] = 1; }); });
+    return { sheets: sheets };
+  }
+  /** 확인 결과(사람이 고친 역할 · 계열 포함) → 계열 전부 */
+  function buildBook(book, insp, file) {
+    var series = [], issues = [];
+    insp.sheets.forEach(function (sh) {
+      if (!sh.ok) { issues.push({ msg: '시트 「' + sh.sheet + '」 — ' + sh.error }); return; }
+      var r;
+      if (sh.kind === 'block') r = buildBlockSeries(book.sheets[sh.sheet], sh, file);
+      else {
+        r = buildSeries(book.sheets[sh.sheet], sh, (file ? file + ' / ' : '') + '시트 ' + sh.sheet);
+        r.series.forEach(function (s) { var c = sh.columns.filter(function (x) { return x.col === s.col; })[0]; s.grades = c.grades; s.meta = { sheet: sh.sheet, kind: sh.sheetKind, item: c.name, unit: '', letter: c.letter }; s.source += ' / 열 「' + s.name + '」'; });
+      }
+      series = series.concat(r.series); issues = issues.concat(r.issues);
+    });
+    return { series: series, issues: issues };
+  }
+
+  /** USD · RMB 단위 Index 를 같은 통합문서 환율 시트로 원화 환산(달마다 그 달 환율). 바꾼 값은 계산 값이다 */
+  function fxConvert(series) {
+    var fx = series.filter(function (s) { return s.meta && s.meta.kind === 'fx'; });
+    var find = function (rx) { return fx.filter(function (s) { return rx.test(s.name); })[0]; };
+    var usd = find(/USD|달러/i), cny = find(/CNY|RMB|위안/i), notes = [];
+    var out = series.map(function (s) {
+      var u = s.meta && s.meta.unit || '';
+      var cur = /^USD/i.test(u) ? 'USD' : /^(RMB|CNY)/i.test(u) ? 'CNY' : '';
+      if (!cur || s.meta.kind === 'fx' || s.role === 'skip') return s;
+      var per = /\/\s*(TON|T|MT)\b/i.test(u) ? 'ton' : /\/\s*KG/i.test(u) ? 'kg' : '';
+      var rate = cur === 'USD' ? usd : cny;
+      if (!rate || !per) { notes.push(s.name + ' — ' + (!rate ? cur + ' 환율 열이 없어' : '단위(' + u + ')를 알 수 없어') + ' 환산하지 않았습니다'); return s; }
+      var byM = {}; rate.points.forEach(function (p) { byM[p.m] = p.v; });
+      var miss = 0, pts = [];
+      s.points.forEach(function (p) { if (byM[p.m] == null) { miss++; return; } pts.push({ m: p.m, v: p.v * byM[p.m] }); });
+      if (miss) notes.push(s.name + ' — 환율이 없는 달 ' + miss + '개는 환산 계열에서 뺐습니다');
+      var meta = Object.assign({}, s.meta, { unit: 'KRW/' + per + '(환산)', fx: rate.name, origUnit: u });
+      return Object.assign({}, s, { name: s.name + ' → 원화 환산', points: pts, meta: meta, converted: true, source: s.source + ' × ' + rate.source });
+    });
+    return { series: out, notes: notes };
+  }
+
   /* ───────────── 기간 값 · 변동률 ───────────── */
 
   /** 그 달 값. 없으면 가장 가까운 이전 관측월, 이전이 없으면 가장 가까운 다음 관측월(표시) */
@@ -424,6 +638,16 @@
 
   /* ───────────── Index 매칭 ───────────── */
 
+  /** 지역(한국 우선) · 단위(KRW/kg 우선) 순위 — 작을수록 먼저 */
+  function prefRank(s) {
+    var m = s.meta || {};
+    var r = /한국|국내|KOREA|KR\b/i.test(m.region || '') ? 0 : (m.region ? 2 : 1);
+    var u = m.unit || '';
+    var uu = /^KRW\s*\/\s*KG/i.test(u) ? 0 : /^KRW/i.test(u) ? 1 : (u ? 3 : 2);
+    return r * 10 + uu;
+  }
+  function wildRe(p) { return new RegExp('^' + p.replace(/X/g, '\\d') + '$'); }
+
   /**
    * 원소재 계열 → 적용 Index.
    *  exact    : 계열이 같은 Index 하나 → 그것만 쓴다(다른 후보를 임의로 고르지 않는다)
@@ -451,19 +675,31 @@
       if (!res.chosen) { res.status = 'unknown'; res.confidence = '분석 불가'; res.review = true; res.reason = '재질 계열을 알 수 없습니다 — 재질 계열을 직접 고르세요'; }
       return res;
     }
+    // 1) 규격 재질 일치(SCM440 = SCM440) → 2) 계열 일치(SMxxC ∋ SM45C) → 3) 재질 계열 일치(합금강 = 합금강)
+    var g = opt.grade || '';
+    var gx = g ? idx.filter(function (s) { return (s.grades || []).indexOf(g) >= 0; }) : [];
+    var gw = g && !gx.length ? idx.filter(function (s) { return (s.grades || []).some(function (p) { return /X/.test(p) && wildRe(p).test(g); }); }) : [];
     var same = idx.filter(function (s) { return s.family === family; });
-    if (!res.chosen && same.length === 1) {
-      res.status = 'exact'; res.chosen = same[0].name; res.confidence = '높음';
-      res.reason = '엑셀에 재질 계열(' + FAM[family].label + ')과 같은 Index 가 있어 그대로 적용';
+    var tier = gx.length ? ['grade', gx] : gw.length ? ['series', gw] : ['exact', same];
+    if (opt.refHint !== false) res.refHint = series.filter(function (s) { return s.role === 'ref' && g && (s.grades || []).indexOf(g) >= 0; }).map(function (s) { return s.name; });
+    if (!res.chosen && tier[1].length) {
+      var list = tier[1].slice().sort(function (a, b) { return prefRank(a) - prefRank(b); });
+      var why = { grade: '규격 칸의 재질(' + g + ')이 원소재와 같은 Index', series: '규격 칸의 계열 표기(' + (list[0].grades || []).filter(function (p) { return /X/.test(p); }).join(', ') + ')에 원소재 ' + g + ' 가 들어가는 Index', exact: '재질 계열(' + FAM[family].label + ')이 같은 Index' }[tier[0]];
+      if (list.length > 1 && prefRank(list[0]) === prefRank(list[1])) {
+        res.status = 'multi'; res.confidence = '확인 필요'; res.review = true;
+        res.reason = why + ' 가 ' + list.length + '개(' + list.map(function (s) { return s.name; }).join(' · ') + ') — 지역·단위로도 가려지지 않아 임의로 고르지 않습니다. 담당자가 고르세요';
+        res.candidates = list.map(function (s) { return { name: s.name, family: s.family, matSim: 1, why: why, meta: s.meta }; });
+        return res;
+      }
+      res.status = tier[0]; res.chosen = list[0].name; res.confidence = '높음';
+      res.reason = why + ' 를 그대로 적용';
+      if (list.length > 1) {
+        res.notes.push('같은 조건의 Index 가 ' + list.length + '개라 지역(한국 우선) · 단위(KRW/kg 우선)로 골랐습니다 — 나머지: ' + list.slice(1).map(function (s) { return s.name; }).join(' · '));
+        res.alts = list.slice(1).map(function (s) { return s.name; });
+      }
       return res;
     }
-    if (!res.chosen && same.length > 1) {
-      res.status = 'multi'; res.confidence = '확인 필요'; res.review = true;
-      res.reason = '같은 계열 Index 가 ' + same.length + '개(' + same.map(function (s) { return s.name; }).join(' · ') + ') — 임의로 고르지 않습니다. 담당자가 고르세요';
-      res.candidates = same.map(function (s) { return { name: s.name, family: s.family, matSim: 1, why: '재질 계열 일치' }; });
-      return res;
-    }
-    if (same.length && res.chosen) return res;
+    if (tier[1].length && res.chosen) return res;
 
     // 정확 일치 없음 — 같은 계열 후보만(이름만 비슷한 것은 넣지 않는다)
     var rel = (RELATED[family] || []);
@@ -517,6 +753,7 @@
     var src = line.src || {}, notes = [];
     var mat = normMaterial(line.material);
     var family = line.family || mat.family;
+    var grade = mat.by === '재질 기호' ? canonGrade(mat.key, mat.family) : '';
     var famSrc = line.family ? 'input' : (mat.family ? 'calc' : '');
     var density = family ? FAM[family].density : null;
     var fd = parseDims(line.finishedDims), sd = parseDims(line.stockDims);
@@ -538,7 +775,7 @@
     var eff = inp.kg != null ? inp.kg - (scrap || 0) * rc.v : null;
     var up = nz(line.unitPrice);
     return {
-      material: line.material, mat: mat, family: family, famLabel: family ? FAM[family].label : '', famSrc: famSrc, density: density,
+      material: line.material, mat: mat, grade: grade, family: family, famLabel: family ? FAM[family].label : '', famSrc: famSrc, density: density,
       finished: fin, finishedDims: fd, stockDims: sd, cut: cut, yield: yl, recovery: rc, input: inp, scrapKg: scrap, effKg: eff,
       unitPrice: up, unitPriceSrc: up != null ? (src.unitPrice || 'input') : '',
       cost: eff != null && up != null ? eff * up : null, notes: notes
@@ -566,7 +803,7 @@
     var comp = compAmounts(item);
     var lines = (item.lines || []).map(function (ln) {
       var L = lineMaterial(ln);
-      L.match = matchIndex(L.family, ctx.series, period, { pick: ln.indexPick, refName: ln.refName });
+      L.match = matchIndex(L.family, ctx.series, period, { pick: ln.indexPick, refName: ln.refName, grade: L.grade });
       var s = L.match.chosen && L.match.status !== 'multi' ? ctx.series.filter(function (x) { return x.name === L.match.chosen; })[0] : null;
       L.stats = s ? periodStats(s, period.start, period.end) : null;
       return L;
@@ -637,7 +874,7 @@
     return res;
   }
   function matchLabel(m) {
-    return { exact: '정확 일치', multi: '여러 Index 일치', estimate: '추정', none: '분석 불가', unknown: '재질 불명', manual: '담당자 선택' }[m.status] || m.status;
+    return { grade: '규격 재질 일치', series: '계열 일치', exact: '재질 계열 일치', multi: '여러 Index 일치', estimate: '추정', none: '분석 불가', unknown: '재질 불명', manual: '담당자 선택' }[m.status] || m.status;
   }
   function fmtPct(v) { return v == null ? '' : (v > 0 ? '+' : '') + v.toFixed(2) + '%'; }
 
@@ -653,7 +890,7 @@
   function analyze(input) {
     var period = input.period, series = (input.index && input.index.series) || [];
     var errs = checkPeriod(period);
-    if (!series.filter(function (s) { return s.role !== 'ref'; }).length) errs.push('Index 엑셀을 올리세요(Index 로 쓸 열이 하나 이상)');
+    if (!series.filter(function (s) { return s.role === 'index'; }).length) errs.push('Index 엑셀을 올리세요(Index 로 쓸 열이 하나 이상)');
     if (errs.length) return { ok: false, errors: errs };
     var ctx = { series: series, period: period, tolPct: input.tolPct };
     var items = (input.items || []).map(function (it) { return analyzeItem(it, ctx); });
@@ -661,13 +898,13 @@
     items.forEach(function (r) { r.lines.forEach(function (L) { if (L.stats && L.stats.ok) used[L.match.chosen] = L.stats; }); });
     var indexes = Object.keys(used).map(function (n) {
       var s = series.filter(function (x) { return x.name === n; })[0];
-      return { name: n, family: s.family, source: s.source, stats: used[n] };
+      return { name: n, family: s.family, source: s.source, meta: s.meta || {}, stats: used[n] };
     });
     var review = [];
     items.forEach(function (r) { r.review.forEach(function (t) { review.push({ item: r.name || r.id, text: t }); }); });
     var done = items.filter(function (r) { return r.dM != null; });
     return {
-      ok: true, period: period, items: items, indexes: indexes, review: review,
+      ok: true, period: period, items: items, indexes: indexes, review: review, allSeries: series,
       summary: {
         count: items.length, done: done.length,
         estimated: items.filter(function (r) { return r.lines.some(function (L) { return L.match.status === 'estimate' || L.match.status === 'manual'; }); }).length,
@@ -686,12 +923,13 @@
   function exportSheets(res) {
     var P = res.period;
     var draw = [['제품명', '도면번호', '도면 파일', '원소재(재질)', '재질 계열', '완성 치수', '소재 규격', '완성 중량(kg)', '완성 중량 출처', '투입 중량(kg)', '수율', '수율 출처', '스크랩 회수율', '유효 중량(kg)', '소재 단가(원/kg)', '적용 Index', '매칭']];
-    var match = [['제품명', '원소재(재질)', '재질 계열', '매칭', '적용 Index', '선정 이유', '신뢰도', '비교 기준', '후보1', '후보1 재질유사도', '후보1 상관', '후보1 변동률(%)', '후보2', '후보2 재질유사도', '후보2 상관', '후보2 변동률(%)', '후보3', '후보3 재질유사도', '후보3 상관', '후보3 변동률(%)', '주의']];
+    var match = [['제품명', '원소재(재질)', '재질 계열', '매칭', '적용 Index', '적용 Index 단위', '적용 Index 출처', '상세출처 · 주소', '선정 이유', '신뢰도', '비교 기준', '후보1', '후보1 재질유사도', '후보1 상관', '후보1 변동률(%)', '후보2', '후보2 재질유사도', '후보2 상관', '후보2 변동률(%)', '후보3', '후보3 재질유사도', '후보3 상관', '후보3 변동률(%)', '주의']];
     var impact = [['제품명', '도면번호', '기준 단가(원)', '제품당 소재 원가(원)', '소재 원가 출처', '소재 비중(%)', 'Index 변동률(%)', '소재 원가 증감액(원)', '단가 대비 영향률(%)', '예상 단가(원)', '가공비(원)', '인건비(원)', '경비(원)', '그 밖(이윤 등, 원)', '요청·현재 단가(원)', '실제 변동(원)', '설명 안 되는 차이(원)', '판정', '신뢰도']];
     res.items.forEach(function (r) {
       r.lines.forEach(function (L) {
         draw.push([r.name, r.dwg, r.file, L.material, L.famLabel, L.finishedDims ? dimsText(L.finishedDims) : '', L.stockDims ? dimsText(L.stockDims) : '', r2(L.finished.kg, 3), SRC_LABEL[L.finished.src] || '', r2(L.input.kg, 3), r2(L.yield.v, 3), SRC_LABEL[L.yield.src] || '', r2(L.recovery.v, 2), r2(L.effKg, 3), L.unitPrice == null ? '' : L.unitPrice, L.match.chosen || '', matchLabel(L.match)]);
-        var row = [r.name, L.material, L.famLabel, matchLabel(L.match), L.match.status === 'multi' ? '' : (L.match.chosen || ''), L.match.reason, L.match.confidence, L.match.basis || ''];
+        var cs = L.match.status === 'multi' ? null : (res.allSeries || []).filter(function (x) { return x.name === L.match.chosen; })[0], cm = cs && cs.meta || {};
+        var row = [r.name, L.material, L.famLabel, matchLabel(L.match), L.match.status === 'multi' ? '' : (L.match.chosen || ''), cm.unit || '', cs ? [cm.source, cm.basis].filter(Boolean).join(' · ') + ' (' + cs.source + ')' : '', [cm.detail, cm.url].filter(Boolean).join(' · '), L.match.reason, L.match.confidence, L.match.basis || ''];
         for (var k = 0; k < 3; k++) { var c = L.match.candidates[k]; row.push(c ? c.name : '', c ? c.matSim : '', c && c.corr != null ? r2(c.corr, 3) : '', c && c.rate != null ? r2(c.rate) : ''); }
         row.push(L.match.status === 'estimate' || L.match.status === 'manual' ? '유사 Index 는 실제 원소재 가격이 아니라 가격 변동을 추정하는 대체 지표입니다. ' + L.match.notes.join(' / ') : L.match.notes.join(' / '));
         match.push(row);
@@ -699,18 +937,25 @@
       var o = r.others || {};
       impact.push([r.name, r.dwg, r.price0, r2(r.M0, 0), SRC_LABEL[r.M0src] || '', r2(r.share), r2(r.matRate), r2(r.dM, 0), r2(r.rateOnPrice), r2(r.expected, 0), r2(o.process, 0), r2(o.labor, 0), r2(o.overhead, 0), r2(o.rest, 0), r.priceNew == null ? '' : r.priceNew, r.verify ? r2(r.verify.actual, 0) : '', r.verify && r.verify.unexplained != null ? r2(r.verify.unexplained, 0) : '', r.verify ? r.verify.text : '', r.confidence]);
     });
-    var price = [['Index', '출처', '시작(요청)', '시작(사용 월)', '시작 값', '종료(요청)', '종료(사용 월)', '종료 값', '변동액', '변동률(%)', '기간 최고(월)', '최고 값', '기간 최저(월)', '최저 값', '오른 달', '내린 달', '비고']];
-    res.indexes.forEach(function (x) {
-      var s = x.stats;
-      price.push([x.name, x.source, P.start, s.start.m, s.start.v, P.end, s.end.m, s.end.v, r2(s.diff), r2(s.rate), s.max.m, s.max.v, s.min.m, s.min.v, s.up, s.down, s.notes.join(' / ')]);
+    // 단위가 다른 Index 를 한 표에 섞지 않는다 — 단위별로 묶는다
+    var units = [];
+    res.indexes.forEach(function (x) { var u = (x.meta && x.meta.unit) || '(단위 없음)'; if (units.indexOf(u) < 0) units.push(u); });
+    var price = [['단위', 'Index', '기준', '지역', '출처', '상세출처', '파일 위치', '시작(요청)', '시작(사용 월)', '시작 값', '종료(요청)', '종료(사용 월)', '종료 값', '변동액', '변동률(%)', '기간 최고(월)', '최고 값', '기간 최저(월)', '최저 값', '오른 달', '내린 달', '비고']];
+    units.forEach(function (u) {
+      res.indexes.filter(function (x) { return ((x.meta && x.meta.unit) || '(단위 없음)') === u; }).forEach(function (x) {
+        var s = x.stats, m = x.meta || {};
+        price.push([u, x.name, m.basis || '', m.region || '', m.source || '', m.detail || '', x.source, P.start, s.start.m, s.start.v, P.end, s.end.m, s.end.v, r2(s.diff), r2(s.rate), s.max.m, s.max.v, s.min.m, s.min.v, s.up, s.down, s.notes.join(' / ') + (m.fx ? ' / 원화 환산(' + m.origUnit + ' × ' + m.fx + ') — 계산 값' : '')]);
+      });
     });
-    price.push([]); price.push(['월별 값(분석 기간 · 사용한 Index 원자료)']);
-    var names = res.indexes.map(function (x) { return x.name; });
-    price.push(['월'].concat(names));
-    for (var k = mIdx(P.start); k <= mIdx(P.end); k++) {
-      var m = mStr(k);
-      price.push([m].concat(res.indexes.map(function (x) { var p = x.stats.months.filter(function (q) { return q.m === m; })[0]; return p ? p.v : ''; })));
-    }
+    units.forEach(function (u) {
+      var xs = res.indexes.filter(function (x) { return ((x.meta && x.meta.unit) || '(단위 없음)') === u; });
+      price.push([]); price.push(['월별 값(분석 기간 · 사용한 Index 원자료) — 단위 ' + u]);
+      price.push(['월'].concat(xs.map(function (x) { return x.name; })));
+      for (var k = mIdx(P.start); k <= mIdx(P.end); k++) {
+        var mm = mStr(k);
+        price.push([mm].concat(xs.map(function (x) { var p = x.stats.months.filter(function (q) { return q.m === mm; })[0]; return p ? p.v : ''; })));
+      }
+    });
     var S = res.summary;
     var total = [['항목', '값'], ['분석 기간', P.start + ' ~ ' + P.end], ['품목 수', S.count], ['영향 계산 완료', S.done], ['유사 Index(추정·담당자 선택) 적용 품목', S.estimated], ['계산 완료 품목 기준 단가 합(원)', r2(S.base, 0)], ['원소재 영향 합(원)', r2(S.dM, 0)], []];
     total.push(['Index', '기간 변동률(%)']);
@@ -785,6 +1030,106 @@
     }
     return aoa;
   }
+  /**
+   * 가짜 통합문서 — 실무 「원자재 가격 동향」 형식을 흉내 낸다(값 · 출처 · 주소는 모두 지어낸 것).
+   * 시트 5장: 철판 · 특수강,환봉 · 비철금속 · 환율 · 제조업 PMI. 머리 블록 · 가로 병합 품목명 · 증감률 열 · 분기 열 · 최신이 위 · 시트마다 다른 최신 월.
+   * 특수강 SCRxxx 2025-05 는 일부러 비워 둔다. merges 는 엑셀로 쓸 때 병합 범위.
+   */
+  function sampleBook() {
+    var K0 = 2020 * 12, R = rng(2611);
+    var common = []; for (var i = 0; i < 82; i++) common.push(R() - 0.5);
+    function ser(anchors, steel, round) { return curve(anchors, 82).map(function (v, i) { var nz = steel ? 0.6 * common[i] + 0.4 * (R() - 0.5) : R() - 0.5; return +(v * (1 + 0.016 * nz)).toFixed(round == null ? 0 : round); }); }
+    var fxUsd = ser([[0, 1160], [14, 1120], [30, 1300], [40, 1380], [55, 1320], [64, 1470], [72, 1420], [81, 1390]], false, 2);
+    var fxCny = fxUsd.map(function (v, i) { return +(v / (7.0 + 0.2 * Math.sin(i / 9))).toFixed(2); });
+    var URL = 'https://example.invalid/sample';
+    var merges = {}, sheets = {}, names = [];
+    // spec: [item, region, basis, unit, spec, source, detail, values]  — values null 이면 증감률 열
+    function build(name, title, labelOrder, cols, opt) {
+      var newest = K0 + opt.last, rows = [], m = [];
+      var head = [[title]];
+      labelOrder.forEach(function (lb) { head.push([lb === 'Item' ? 'Item' : lb]); });
+      var key = { 'Item': 0, '지역': 1, '기준': 2, '단위': 3, '규격': 4, '출처': 5, '상세출처': 6, '주소': 7 };
+      var lead = opt.ym ? (opt.quarter ? 3 : 2) : 1;
+      cols.forEach(function (c, j) {
+        var col = lead + j;
+        labelOrder.forEach(function (lb, li) { var v = c.head ? c.head[key[lb]] : ''; head[li + 1][col] = v == null ? '' : v; });
+      });
+      // 품목명 가로 병합 범위
+      var itemRow = labelOrder.indexOf('Item') + 1, start = null;
+      cols.forEach(function (c, j) {
+        if (c.head && c.head[0]) { if (start != null && lead + j - 1 > start) m.push({ s: { r: itemRow, c: start }, e: { r: itemRow, c: lead + j - 1 } }); start = lead + j; }
+      });
+      if (start != null && lead + cols.length - 1 > start) m.push({ s: { r: itemRow, c: start }, e: { r: itemRow, c: lead + cols.length - 1 } });
+      head.forEach(function (h) { for (var x = 0; x < lead + cols.length; x++) if (h[x] == null) h[x] = ''; });
+      var yearTop = null;
+      for (var k = newest; k >= K0; k--) {
+        var i = k - K0, y = Math.floor(k / 12), mo = k % 12 + 1, row = [];
+        if (opt.ym) {
+          var showY = !opt.mergeYear || y !== yearTop;
+          if (opt.mergeYear && y !== yearTop) { if (yearTop != null) m.push({ s: { r: head.length + rows.length - (rows._run || 0), c: 0 }, e: { r: head.length + rows.length - 1, c: 0 } }); rows._run = 0; yearTop = y; }
+          rows._run = (rows._run || 0) + 1;
+          row.push(showY ? y + '년' : '', mo + '월');
+          if (opt.quarter) row.push(String(y).slice(2) + '.' + Math.ceil(mo / 3) + 'Q');
+        } else row.push(y + '-' + mo);
+        var lastVal = null;
+        cols.forEach(function (c) {
+          if (c.vals) { lastVal = c; var v = c.vals[i]; row.push(c.blank && c.blank === mStr(k) ? '' : v); }
+          else { var prev = lastVal.vals[i - 1]; row.push(i > 0 && !(lastVal.blank === mStr(k) || lastVal.blank === mStr(k - 1)) ? +(lastVal.vals[i] / prev - 1).toFixed(4) : ''); }
+        });
+        rows.push(row);
+      }
+      if (opt.mergeYear && rows._run > 1) m.push({ s: { r: head.length + rows.length - rows._run, c: 0 }, e: { r: head.length + rows.length - 1, c: 0 } });
+      delete rows._run;
+      sheets[name] = head.concat(rows); merges[name] = m; names.push(name);
+    }
+    var L8 = ['Item', '지역', '기준', '단위', '규격', '출처', '상세출처', '주소'];
+    var SRC = '가상 자료';
+    var cr = ser([[0, 820], [15, 900], [27, 1350], [30, 1300], [36, 1150], [48, 1080], [60, 1020], [72, 1000], [81, 1040]], true);
+    var crCn = ser([[0, 4300], [15, 4700], [27, 6200], [36, 4900], [48, 4600], [60, 4200], [81, 4000]], true);
+    var hr = ser([[0, 700], [15, 800], [27, 1250], [30, 1180], [36, 960], [39, 1050], [48, 920], [54, 880], [60, 840], [65, 870], [81, 900]], true);
+    var hrCn = ser([[0, 3700], [15, 4300], [27, 5600], [36, 4200], [48, 3900], [60, 3600], [81, 3400]], true);
+    var pl = ser([[0, 760], [15, 850], [28, 1320], [36, 1100], [48, 1000], [60, 950], [65, 960], [81, 980]], true);
+    build('철판', '■ 원자재 가격 정보_철강(판재) — 가상 예제', L8, [
+      { head: ['냉연강판(CR)', '한국', '유통가(가상)', 'KRW/kg', 'SPCC 1.0t', SRC, '예제용 지어낸 값', URL], vals: cr }, {},
+      { head: ['', '중국', '중국 국내가(가상)', 'RMB/ton', 'DC01 1.0mm', SRC, '예제용 지어낸 값', URL], vals: crCn }, {},
+      { head: ['열연강판(HR)', '한국', '유통가(가상)', 'KRW/kg', 'SPHC 2.0t', SRC, '예제용 지어낸 값', URL], vals: hr }, {},
+      { head: ['', '중국', '중국 국내가(가상)', 'RMB/ton', 'Q235 2.0mm', SRC, '예제용 지어낸 값', URL], vals: hrCn }, {},
+      { head: ['후판', '한국', '유통가(가상)', 'KRW/kg', 'SS400 20t', SRC, '예제용 지어낸 값', URL], vals: pl }, {}
+    ], { ym: true, quarter: true, mergeYear: true, last: 81 });
+    var rb = ser([[0, 780], [15, 880], [28, 1300], [36, 1150], [60, 1000], [81, 1020]], true);
+    var smc = ser([[0, 1100], [24, 1250], [32, 1500], [44, 1460], [60, 1360], [72, 1330], [81, 1340]], true);
+    var scr = ser([[0, 1250], [24, 1380], [33, 1620], [44, 1580], [60, 1470], [72, 1400], [81, 1410]], true);
+    var scm = scr.map(function (v, i) { return Math.round(v * 1.06 + 8 * Math.sin(i / 4)); });
+    var sts = ser([[0, 3400], [26, 4400], [30, 4000], [40, 3600], [52, 3200], [64, 3050], [81, 3100]], false);
+    var ST = function (item, unit, spec, src) { return [item, '한국', '도매가(가상)', unit, spec, src || SRC, '예제용 지어낸 값', URL]; };
+    build('특수강,환봉', '■ 원자재 가격 정보_특수강(봉강) — 가상 예제', L8, [
+      { head: ST('일반 환봉', 'KRW/kg', 'SS275 마환봉 Φ31~80'), vals: rb }, {},
+      { head: ST('기계구조용 탄소강 환봉', 'KRW/kg', 'SMxxC Φ260~350'), vals: smc }, {},
+      { head: ST('합금강 환봉', 'KRW/kg', 'SCRxxx Φ25~160'), vals: scr, blank: '2025-05' }, {},
+      { head: ST('합금강 환봉(사내)', 'KRW/kg', 'SCM440 Φ50', '구매팀 단가(가상)'), vals: scm }, {},
+      { head: ST('스테인리스 환봉', 'KRW/kg', 'STS304 환봉 Φ100'), vals: sts }, {}
+    ], { ym: true, quarter: false, mergeYear: false, last: 81 });
+    var cu = ser([[0, 6000], [6, 5200], [16, 9000], [27, 10200], [31, 7600], [37, 9000], [46, 8000], [53, 10100], [60, 9000], [65, 9500], [80, 9900]], false);
+    var al = ser([[0, 1800], [5, 1500], [22, 2900], [26, 3500], [32, 2250], [41, 2200], [52, 2600], [59, 2500], [64, 2450], [80, 2650]], false);
+    var ni = ser([[0, 13500], [5, 12000], [26, 30000], [28, 24000], [40, 21000], [52, 17500], [64, 15500], [80, 15800]], false);
+    var krw = function (a) { return a.map(function (v, i) { return +(v * fxUsd[i] / 1000).toFixed(1); }); };
+    var NF = function (item, unit, spec) { return [item, '국제', 'LME 현물(가상)', unit, spec, SRC, '예제용 지어낸 값', URL]; };
+    build('비철금속', '■ 원자재 가격 정보_비철금속 — 가상 예제', ['Item', '지역', '기준', '단위', '출처', '규격', '상세출처', '주소'], [
+      { head: NF('구리', 'USD/ton', '전기동'), vals: cu }, { head: ['', '', '', 'KRW/kg(환산)', '', '', '', ''], vals: krw(cu) }, {},
+      { head: NF('알루미늄', 'USD/ton', '알루미늄 지금'), vals: al }, { head: ['', '', '', 'KRW/kg(환산)', '', '', '', ''], vals: krw(al) }, {},
+      { head: NF('니켈', 'USD/ton', '니켈 지금'), vals: ni }, { head: ['', '', '', 'KRW/kg(환산)', '', '', '', ''], vals: krw(ni) }, {}
+    ], { ym: true, quarter: true, mergeYear: false, last: 80 });
+    build('환율', '■ 환율 — 가상 예제', ['Item', '단위', '출처'], [
+      { head: ['USD', '', '', 'KRW/USD', '', '가상 자료(매매기준율 월평균 흉내)'], vals: fxUsd }, {},
+      { head: ['CNY', '', '', 'KRW/CNY', '', '가상 자료(매매기준율 월평균 흉내)'], vals: fxCny }, {}
+    ], { ym: true, quarter: true, mergeYear: false, last: 76 });
+    var pmi = function (b) { return ser([[0, b], [3, b - 8], [12, b + 3], [30, b - 2], [50, b], [76, b + 1]], false, 1); };
+    // PMI: 2행 지역 · 데이터 A=「2026-5」 — Item · 단위 줄이 없다
+    build('제조업 PMI', '■ 제조업 PMI — 가상 예제', ['지역', '출처'], [
+      { head: ['', 'China', '', '', '', SRC], vals: pmi(50.5) }, { head: ['', 'US', '', '', '', SRC], vals: pmi(52) }, { head: ['', 'Korea', '', '', '', SRC], vals: pmi(49.5) }
+    ], { ym: false, last: 76 });
+    return { names: names, sheets: sheets, merges: merges };
+  }
   /** 가짜 도면 글자(samples/ 의 PDF 와 같은 내용). 세 번째는 스캔 도면이라 글자가 없다. */
   var SAMPLE_DRAWINGS = [
     { file: 'BRK-2611-A_bracket.pdf', lines: [
@@ -820,7 +1165,14 @@
     c.name = 'BUSHING, GUIDE'; c.dwg = 'BSH-2611-C'; c.src.name = 'input'; c.src.dwg = 'input';
     c.price0 = 9800; c.priceNew = 9500; c.compMode = 'amount'; c.comp = { material: 1950, process: 4300, labor: 2000, overhead: 1050 };
     c.lines[0] = Object.assign(blankLine(), { material: 'S45C', finishedDims: 'OD60 x t8 x 80', stockDims: 'OD65 x t12 x 85', src: { material: 'input', finishedDims: 'input', stockDims: 'input' } });
-    return { indexAoa: aoa, indexFile: '원자재Index_예제.xlsx', drawings: ex, items: [a, b, c], period: { start: '2022-03', end: '2025-05' } };
+    // 4번째: 맞는 Index 가 없는 도금강판(SECC) — 추정 흐름
+    var d = blankItem('i4');
+    d.name = 'COVER, SIDE'; d.dwg = 'CVR-2611-D'; d.src = { name: 'input', dwg: 'input' };
+    d.price0 = 6800; d.compMode = 'ratio'; d.comp = { material: null, process: 25, labor: 15, overhead: 8 };
+    d.lines[0] = Object.assign(blankLine(), { material: 'SECC', finishedDims: 't1.2 x 400 x 600', stockDims: 't1.2 x 420 x 620', cutMm: 0, unitPrice: 1250, src: { material: 'input', finishedDims: 'input', stockDims: 'input' } });
+    var book = sampleBook();
+    // indexAoa(v1.0 단순 표)는 단순 형식 테스트용으로 남긴다. 예제 화면은 통합문서(book)를 쓴다.
+    return { indexAoa: aoa, indexBook: book, indexFile: '원자재가격동향_예제(가상).xlsx', drawings: ex, items: [a, b, c, d], period: { start: '2022-03', end: '2025-05' } };
   }
 
   return {
@@ -828,9 +1180,11 @@
     normMaterial: normMaterial, indexFamily: indexFamily, parseDims: parseDims, dimsText: dimsText, weightKg: weightKg,
     extractDrawing: extractDrawing, pdfLines: pdfLines, itemFromDrawing: itemFromDrawing, blankItem: blankItem, blankLine: blankLine,
     parseMonth: parseMonth, parseVal: parseVal, inspectSheet: inspectSheet, buildSeries: buildSeries,
+    inspectBlock: inspectBlock, buildBlockSeries: buildBlockSeries, inspectBook: inspectBook, buildBook: buildBook, fxConvert: fxConvert,
+    canonGrade: canonGrade, gradeOf: gradeOf, gradeTokens: gradeTokens, prefRank: prefRank, colLetter: colLetter,
     valueAt: valueAt, periodStats: periodStats, pearson: pearson, monthlyChanges: monthlyChanges, comparePattern: comparePattern,
     matchIndex: matchIndex, lineMaterial: lineMaterial, compAmounts: compAmounts, analyzeItem: analyzeItem, analyze: analyze,
     checkPeriod: checkPeriod, matchLabel: matchLabel, exportSheets: exportSheets, aiPrompt: aiPrompt,
-    sample: sample, sampleIndexAoa: sampleIndexAoa, mIdx: mIdx, mStr: mStr, fmtPct: fmtPct
+    sample: sample, sampleIndexAoa: sampleIndexAoa, sampleBook: sampleBook, mIdx: mIdx, mStr: mStr, fmtPct: fmtPct
   };
 });

@@ -163,51 +163,61 @@
   }
   function loadBook(book) {
     state.book = book;
-    $('sheet').innerHTML = book.names.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('');
-    // 날짜 열을 찾을 수 있는 첫 시트를 고른다
-    var pick = book.names.filter(function (n) { return E.inspectSheet(book.sheets[n]).ok; })[0] || book.names[0];
-    $('sheet').value = pick; selectSheet(pick);
-  }
-  function selectSheet(name) {
-    state.sheet = name; state.aoa = state.book.sheets[name];
-    var ins = E.inspectSheet(state.aoa);
-    state.map = ins.ok ? ins : null;
-    $('index-status').innerHTML = ins.ok ? '' : '<div class="warn">' + esc(ins.error) + '</div>';
+    state.insp = E.inspectBook(book);   // 시트 전부 — 머리 블록 형식이든 단순 표든
+    $('index-status').innerHTML = '';
     renderMap(); update();
   }
+  var ROLE_OPTS = function (c) {
+    return '<option value="index"' + (c.role === 'index' ? ' selected' : '') + '>Index 로 사용</option><option value="ref"' + (c.role === 'ref' ? ' selected' : '') + '>참고 계열' + (c.inhouse ? '(사내 구매가)' : '(매칭 비교만)') + '</option><option value="skip"' + (c.role === 'skip' ? ' selected' : '') + '>쓰지 않음</option>';
+  };
+  var KIND = { material: '재료 가격', fx: '환율 — 원화 환산용', macro: '경기·운임 지표' };
   function renderMap() {
-    var m = state.map;
-    if (!m) { $('map').innerHTML = ''; $('datecol').innerHTML = ''; return; }
-    $('datecol').innerHTML = m.columns.map(function (c) { return '<option value="' + c.col + '"' + (c.col === m.dateCol ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('');
-    var rows = m.columns.filter(function (c) { return c.col !== m.dateCol; }).map(function (c) {
-      return '<tr data-c="' + c.col + '"><td>' + esc(c.name) + '</td><td class="num">' + c.nums + ' / ' + c.filled + '</td>' +
-        '<td><select data-r="role"><option value="index"' + (c.role === 'index' ? ' selected' : '') + '>Index 로 사용</option><option value="ref"' + (c.role === 'ref' ? ' selected' : '') + '>참고 계열(매칭 비교만)</option><option value="skip"' + (c.role === 'skip' || c.role === 'date' ? ' selected' : '') + '>쓰지 않음</option></select></td>' +
-        '<td><select data-r="family"><option value="">계열 모름</option>' + Object.keys(E.FAM).map(function (k) { return '<option value="' + k + '"' + (c.family === k ? ' selected' : '') + '>' + E.FAM[k].label + '</option>'; }).join('') + '</select></td></tr>';
+    if (!state.insp) { $('map').innerHTML = ''; return; }
+    var body = state.insp.sheets.map(function (sh, si) {
+      if (!sh.ok) return '<tr class="sheethead"><td colspan="6">시트 「' + esc(sh.sheet) + '」 — 읽지 않음: ' + esc(sh.error) + '</td></tr>';
+      var info = sh.kind === 'block'
+        ? '머리 블록 형식 · ' + KIND[sh.sheetKind] + ' · ' + esc(sh.firstMonth) + ' ~ ' + esc(sh.lastMonth) + (sh.newestFirst ? '(최신이 위 → 오래된 순으로 정렬)' : '') + ' · 값 열 ' + sh.columns.length + '개 · 증감률 열 ' + sh.skipped.rate + '개' + (sh.skipped.quarter ? ' · 분기 열' : '') + ' 건너뜀'
+        : '단순 표 · 날짜 열 <select data-date="' + si + '" aria-label="날짜 열">' + sh.columns.map(function (c) { return '<option value="' + c.col + '"' + (c.col === sh.dateCol ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>';
+      var rows = sh.columns.filter(function (c) { return sh.kind === 'block' || c.col !== sh.dateCol; }).map(function (c) {
+        var ev = [c.source, c.detail].filter(Boolean).join(' · ');
+        return '<tr data-s="' + si + '" data-c="' + c.col + '"><td class="mono">' + esc(c.letter || '') + '</td><td class="wrap">' + esc(c.name) + (c.inhouse ? ' <span class="src s-est">사내 구매가</span>' : '') + (c.grades && c.grades.length ? '<br><span class="sub">규격 재질 ' + esc(c.grades.join(', ')) + '</span>' : '') + '</td>' +
+          '<td>' + esc(c.unit || '—') + '</td><td class="wrap ev">' + (ev ? esc(ev) : '<span class="sub">—</span>') + (c.why ? '<br><span class="sub">' + esc(c.why) + '</span>' : '') + '</td>' +
+          '<td><select data-r="role">' + ROLE_OPTS(c) + '</select></td>' +
+          '<td><select data-r="family"><option value="">계열 모름</option>' + Object.keys(E.FAM).map(function (k) { return '<option value="' + k + '"' + (c.family === k ? ' selected' : '') + '>' + E.FAM[k].label + '</option>'; }).join('') + '</select></td></tr>';
+      }).join('');
+      return '<tr class="sheethead"><td colspan="6"><b>시트 「' + esc(sh.sheet) + '」</b> <span class="sub">' + info + '</span></td></tr>' + rows;
     }).join('');
-    $('map').innerHTML = '<table><thead><tr><th>열 이름</th><th>숫자 칸 / 채운 칸</th><th>역할</th><th>재질 계열(이름에서 추정 · 고칠 수 있음)</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    $('map').innerHTML = '<table><thead><tr><th>열</th><th>Index 이름(품목 · 규격 · 기준 · 지역 · 단위)</th><th>단위</th><th>출처 · 상세출처</th><th>역할</th><th>재질 계열</th></tr></thead><tbody>' + body + '</tbody></table>';
   }
   $('map').addEventListener('change', function (e) {
-    var tr = e.target.closest('tr'), col = +tr.getAttribute('data-c'), k = e.target.getAttribute('data-r');
-    state.map.columns.forEach(function (c) { if (c.col === col) c[k] = e.target.value; });
+    var t = e.target;
+    if (t.hasAttribute('data-date')) {
+      var sh = state.insp.sheets[+t.getAttribute('data-date')], v = +t.value;
+      sh.columns.forEach(function (c) { if (c.col === sh.dateCol) c.role = 'skip'; if (c.col === v) c.role = 'date'; });
+      sh.dateCol = v; renderMap(); update(); return;
+    }
+    var tr = t.closest('tr'), k = t.getAttribute('data-r'); if (!k) return;
+    var s = state.insp.sheets[+tr.getAttribute('data-s')], col = +tr.getAttribute('data-c');
+    s.columns.forEach(function (c) { if (c.col === col) c[k] = t.value; });
     update();
   });
-  $('datecol').addEventListener('change', function () {
-    var v = +$('datecol').value;
-    state.map.columns.forEach(function (c) { if (c.col === state.map.dateCol) c.role = 'skip'; if (c.col === v) c.role = 'date'; });
-    state.map.dateCol = v; renderMap(); update();
-  });
-  $('sheet').addEventListener('change', function () { selectSheet($('sheet').value); });
-  ['p-start', 'p-end', 'tol'].forEach(function (id) { $(id).addEventListener('change', update); });
+  ['p-start', 'p-end', 'tol', 'fx'].forEach(function (id) { $(id).addEventListener('change', update); });
   function buildIndex() {
-    if (!state.map) { state.series = []; state.issues = []; return; }
-    var src = state.book.file + ' / 시트 ' + state.sheet;
-    var b = E.buildSeries(state.aoa, state.map, src);
-    b.series.forEach(function (s) { s.source = src + ' / 열 「' + s.name + '」'; });
+    if (!state.insp) { state.series = []; state.issues = []; return; }
+    var b = E.buildBook(state.book, state.insp, state.book.file);
+    var hasFx = b.series.some(function (s) { return s.meta && s.meta.kind === 'fx'; });
+    $('fx').disabled = !hasFx; if (!hasFx) $('fx').checked = false;
+    var fxNotes = [];
+    if ($('fx').checked) { var fc = E.fxConvert(b.series); b.series = fc.series; fxNotes = fc.notes; }
     state.series = b.series; state.issues = b.issues;
-    var idx = b.series.filter(function (s) { return s.role === 'index'; });
+    var idx = b.series.filter(function (s) { return s.role === 'index'; }), ref = b.series.filter(function (s) { return s.role === 'ref'; });
+    var units = {}; idx.forEach(function (s) { var u = (s.meta && s.meta.unit) || '(단위 없음)'; units[u] = (units[u] || 0) + 1; });
     var first = null, last = null;
-    b.series.forEach(function (s) { s.points.forEach(function (p) { if (!first || p.m < first) first = p.m; if (!last || p.m > last) last = p.m; }); });
-    $('index-status').innerHTML = '<div class="stats"><div class="stat"><b>' + idx.length + '</b>Index 열</div><div class="stat"><b>' + esc(first || '—') + ' ~ ' + esc(last || '—') + '</b>데이터 기간(월)</div><div class="stat"><b>' + b.issues.length + '</b>읽기 알림</div></div>' +
+    idx.forEach(function (s) { s.points.forEach(function (p) { if (!first || p.m < first) first = p.m; if (!last || p.m > last) last = p.m; }); });
+    var sheetsOk = state.insp.sheets.filter(function (s) { return s.ok; }).length;
+    $('index-status').innerHTML = '<div class="stats"><div class="stat"><b>' + sheetsOk + ' / ' + state.insp.sheets.length + '</b>읽은 시트</div><div class="stat"><b>' + idx.length + '</b>Index 열</div><div class="stat"><b>' + ref.length + '</b>참고 계열</div><div class="stat"><b>' + esc(first || '—') + ' ~ ' + esc(last || '—') + '</b>Index 데이터 기간(월)</div><div class="stat"><b>' + b.issues.length + '</b>읽기 알림</div></div>' +
+      '<p class="sub" style="margin-top:8px">단위별 Index 수: ' + Object.keys(units).map(function (u) { return esc(u) + ' ' + units[u]; }).join(' · ') + ' — 단위가 다른 Index 는 결과 표에서 따로 묶습니다.</p>' +
+      (fxNotes.length ? '<div class="note">원화 환산: ' + fxNotes.map(esc).join('<br>') + '</div>' : '') +
       (b.issues.length ? '<details class="issues"><summary>엑셀 읽기 알림 ' + b.issues.length + '건 — 빈 칸·날짜 오류·월평균</summary><ul>' + b.issues.map(function (i) { return '<li>' + esc(i.msg) + '</li>'; }).join('') + '</ul></details>' : '');
   }
 
@@ -216,7 +226,7 @@
     buildIndex();
     var has = state.items.length > 0;
     show('s-items', has); show('s-index', has || !!state.book);
-    var res = has ? E.analyze({ items: state.items, index: { series: state.series, issues: state.issues, source: state.book ? state.book.file + ' / 시트 ' + state.sheet : '' }, period: period(), tolPct: numOrNull($('tol').value) }) : null;
+    var res = has ? E.analyze({ items: state.items, index: { series: state.series, issues: state.issues, source: state.book ? state.book.file : '' }, period: period(), tolPct: numOrNull($('tol').value) }) : null;
     state.res = res;
     var ready = !!(res && res.ok);
     show('s-match', ready); show('s-result', ready); show('s-out', ready);
@@ -225,7 +235,21 @@
     renderCalc(); renderMatch(); renderResult();
   }
 
-  var TAG = { exact: 't-ok', manual: 't-warn', estimate: 't-warn', multi: 't-bad', none: 't-bad', unknown: 't-bad' };
+  var TAG = { grade: 't-ok', series: 't-ok', exact: 't-ok', manual: 't-warn', estimate: 't-warn', multi: 't-bad', none: 't-bad', unknown: 't-bad' };
+  /** Index 근거 — 시트 · 열 · 단위 · 기준 · 지역 · 출처 · 상세출처 · 주소(값의 출처를 늘 보여 준다) */
+  function evid(s, short) {
+    if (!s) return '';
+    var m = s.meta || {}, a = [];
+    if (m.sheet) a.push('시트 「' + esc(m.sheet) + '」' + (m.letter ? ' ' + esc(m.letter) + '열' : ''));
+    if (m.unit) a.push('단위 ' + esc(m.unit));
+    if (!short && m.basis) a.push('기준 ' + esc(m.basis));
+    if (!short && m.region) a.push('지역 ' + esc(m.region));
+    if (m.source) a.push('출처 ' + esc(m.source));
+    if (!short && m.detail) a.push('상세출처 ' + esc(m.detail));
+    if (!short && m.url) a.push(/^https?:\/\//.test(m.url) ? '<a href="' + esc(m.url) + '" target="_blank" rel="noopener noreferrer">주소</a>' : '주소 ' + esc(m.url));
+    if (s.converted) a.push('<span class="src s-calc">계산</span> 원화 환산(' + esc(m.origUnit) + ' × ' + esc(m.fx) + ')');
+    return a.join(' · ') || esc(s.source || '');
+  }
   function renderMatch() {
     var res = state.res, idxNames = state.series.filter(function (s) { return s.role === 'index'; }).map(function (s) { return s.name; });
     var refNames = state.series.filter(function (s) { return s.role === 'ref'; }).map(function (s) { return s.name; });
@@ -236,20 +260,23 @@
         var head = '<div class="mhead"><b>' + esc(r.name || '품목 ' + (i + 1)) + '</b> <span class="sub">' + esc(r.dwg || '') + '</span> · ' + esc(L.material || '재질 미입력') + ' → ' + (L.famLabel ? esc(L.famLabel) : '<span class="bad">계열 모름</span>') +
           ' <span class="tag ' + TAG[M.status] + '">' + esc(E.matchLabel(M)) + (M.status === 'estimate' ? ' — 담당자 확인' : '') + '</span> <span class="conf">신뢰도 ' + esc(M.confidence) + '</span></div>';
         var body = '<p>적용 Index: <b>' + (M.chosen && M.status !== 'multi' ? esc(M.chosen) : '없음') + '</b> — ' + esc(M.reason) + '</p>';
+        var cs = M.status === 'multi' ? null : state.series.filter(function (x) { return x.name === M.chosen; })[0];
+        if (cs) body += '<p class="evid">근거: ' + evid(cs) + '</p>';
+        if (M.refHint && M.refHint.length) body += '<div class="note">참고 계열(사내 구매가) 「' + M.refHint.map(esc).join('」 「') + '」 에 같은 재질이 있습니다. Index 로는 쓰지 않고, 아래 「움직임 비교 기준」으로 비교할 수 있습니다.</div>';
         if (M.basis) body += '<p class="sub">비교한 것: ' + esc(M.basis) + '</p>';
-        if (M.candidates.length && M.status !== 'exact') {
-          body += '<div class="tablewrap"><table class="cands"><thead><tr><th>고르기</th><th>후보 Index</th><th>재질 유사도</th><th>근거</th><th>가격 움직임 상관</th><th>방향 일치</th><th>비교한 달</th><th>기간 변동률</th><th>점수</th></tr></thead><tbody>' +
+        if (M.candidates.length && !/^(exact|grade|series)$/.test(M.status)) {
+          body += '<div class="tablewrap"><table class="cands"><thead><tr><th>고르기</th><th>후보 Index</th><th>재질 유사도</th><th>근거</th><th>가격 움직임 상관</th><th>방향 일치</th><th>비교한 달</th><th>기간 변동률</th><th>점수</th><th>단위 · 출처</th></tr></thead><tbody>' +
             M.candidates.map(function (c, j) {
               return '<tr' + (c.name === M.chosen ? ' class="sel"' : '') + '><td><input type="radio" name="pick-' + key + '" data-pick="' + key + '" value="' + esc(c.name) + '"' + (c.name === M.chosen ? ' checked' : '') + ' aria-label="' + esc(c.name) + ' 고르기"></td><td>' + (j + 1) + '. ' + esc(c.name) + '</td><td class="num">' + (c.matSim != null ? c.matSim.toFixed(2) : '—') + '</td><td class="wrap">' + esc(c.why || '') + '</td>' +
-                '<td class="num">' + (c.corr != null ? c.corr.toFixed(3) : '—') + '</td><td class="num">' + (c.dirAgree != null ? Math.round(c.dirAgree * 100) + '%' : '—') + '</td><td class="num">' + (c.n || '—') + '</td><td class="num">' + pct(c.rate) + '</td><td class="num">' + (c.score != null ? c.score.toFixed(3) : '—') + '</td></tr>';
+                '<td class="num">' + (c.corr != null ? c.corr.toFixed(3) : '—') + '</td><td class="num">' + (c.dirAgree != null ? Math.round(c.dirAgree * 100) + '%' : '—') + '</td><td class="num">' + (c.n || '—') + '</td><td class="num">' + pct(c.rate) + '</td><td class="num">' + (c.score != null ? c.score.toFixed(3) : '—') + '</td><td class="wrap ev">' + evid(state.series.filter(function (x) { return x.name === c.name; })[0], 1) + '</td></tr>';
             }).join('') + '</tbody></table></div>';
         }
         if (M.status === 'estimate' || M.status === 'manual') body += '<div class="warn">유사 Index 는 실제 원소재 가격이 아니라 가격 변동을 추정하기 위한 대체 지표입니다. 결과를 확정하기 전에 담당자가 확인하세요.</div>';
         M.notes.forEach(function (n) { body += '<div class="note">' + esc(n) + '</div>'; });
         body += '<div class="form mctl"><label>Index 직접 고르기 <select data-pick="' + key + '"><option value="">자동</option>' + idxNames.map(function (n) { return '<option' + (line.indexPick === n ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></label>' +
-          (M.status !== 'exact' && L.family ? '<label>움직임 비교 기준 <select data-ref="' + key + '"><option value="">후보끼리 비교(자동)</option>' + refNames.map(function (n) { return '<option' + (line.refName === n ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></label>' : '') + '</div>';
+          (!/^(exact|grade|series)$/.test(M.status) && L.family || (M.refHint && M.refHint.length) ? '<label>움직임 비교 기준 <select data-ref="' + key + '"><option value="">후보끼리 비교(자동)</option>' + refNames.map(function (n) { return '<option' + (line.refName === n ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></label>' : '') + '</div>';
         if (M.candidates.length > 1) body += '<div class="chart cand" id="cand-' + key + '">' + candChart(M, line.refName) + '</div>';
-        if (M.status !== 'exact') body += '<div class="btnrow tight2"><button class="btn sm" data-ai="' + key + '">AI 의견(선택)</button></div>' + (state.ai[key] ? '<div class="aibox"><b>AI 초안 — 검토 필요</b> <span class="sub">계산에는 쓰지 않습니다</span><p>' + esc(state.ai[key]) + '</p></div>' : '');
+        if (!/^(exact|grade|series)$/.test(M.status)) body += '<div class="btnrow tight2"><button class="btn sm" data-ai="' + key + '">AI 의견(선택)</button></div>' + (state.ai[key] ? '<div class="aibox"><b>AI 초안 — 검토 필요</b> <span class="sub">계산에는 쓰지 않습니다</span><p>' + esc(state.ai[key]) + '</p></div>' : '');
         html += '<div class="mcard st-' + M.status + '">' + head + body + '</div>';
       });
     });
@@ -271,12 +298,17 @@
       '<div class="stat"><b>' + S.estimated + '</b>유사 Index(추정) 적용 품목</div>' +
       '<div class="stat"><b>' + sgnWon(S.dM) + '</b>원소재 영향 합(1 EA 씩)</div>' +
       '<div class="stat"><b>' + res.review.length + '</b>추가 검토 항목</div></div>';
-    $('price').innerHTML = '<table><thead><tr><th>Index</th><th>시작 · 사용 월</th><th>시작 값</th><th>종료 · 사용 월</th><th>종료 값</th><th>변동액</th><th>변동률</th><th>기간 최고</th><th>기간 최저</th><th>오른 달 · 내린 달</th></tr></thead><tbody>' +
-      res.indexes.map(function (x) {
-        var s = x.stats;
-        var mk = function (want, got) { return esc(got.m) + (got.kind !== 'exact' ? ' <span class="src s-est">' + esc(want) + ' 없음 → 가까운 ' + (got.kind === 'prev' ? '이전' : '다음') + ' 값</span>' : ''); };
-        return '<tr><td>' + esc(x.name) + '</td><td>' + mk(res.period.start, s.start) + '</td><td class="num">' + fmt(s.start.v, 2) + '</td><td>' + mk(res.period.end, s.end) + '</td><td class="num">' + fmt(s.end.v, 2) + '</td><td class="num">' + (s.diff > 0 ? '+' : '') + fmt(s.diff, 2) + '</td><td class="num ' + (s.rate > 0 ? 'up' : 'down') + '">' + pct(s.rate) + '</td><td>' + esc(s.max.m) + ' · ' + fmt(s.max.v) + '</td><td>' + esc(s.min.m) + ' · ' + fmt(s.min.v) + '</td><td class="num">' + s.up + ' · ' + s.down + '</td></tr>';
-      }).join('') + '</tbody></table>';
+    var units = [];
+    res.indexes.forEach(function (x) { var u = (x.meta && x.meta.unit) || '(단위 없음)'; if (units.indexOf(u) < 0) units.push(u); });
+    var mk = function (want, got) { return esc(got.m) + (got.kind !== 'exact' ? ' <span class="src s-est">' + esc(want) + ' 없음 → 가까운 ' + (got.kind === 'prev' ? '이전' : '다음') + ' 값</span>' : ''); };
+    // 단위가 다른 Index 를 한 표에 섞지 않는다
+    $('price').innerHTML = units.map(function (u) {
+      return '<div class="unitgrp"><div class="unithead">단위 <b>' + esc(u) + '</b></div><div class="tablewrap"><table><thead><tr><th>Index</th><th>시작 · 사용 월</th><th>시작 값</th><th>종료 · 사용 월</th><th>종료 값</th><th>변동액</th><th>변동률</th><th>기간 최고</th><th>기간 최저</th><th>오른 달 · 내린 달</th><th>근거</th></tr></thead><tbody>' +
+        res.indexes.filter(function (x) { return ((x.meta && x.meta.unit) || '(단위 없음)') === u; }).map(function (x) {
+          var s = x.stats, sv = state.series.filter(function (q) { return q.name === x.name; })[0];
+          return '<tr><td class="wrap">' + esc(x.name) + '</td><td>' + mk(res.period.start, s.start) + '</td><td class="num">' + fmt(s.start.v, 2) + '</td><td>' + mk(res.period.end, s.end) + '</td><td class="num">' + fmt(s.end.v, 2) + '</td><td class="num">' + (s.diff > 0 ? '+' : '') + fmt(s.diff, 2) + '</td><td class="num ' + (s.rate > 0 ? 'up' : 'down') + '">' + pct(s.rate) + '</td><td>' + esc(s.max.m) + ' · ' + fmt(s.max.v, 2) + '</td><td>' + esc(s.min.m) + ' · ' + fmt(s.min.v, 2) + '</td><td class="num">' + s.up + ' · ' + s.down + '</td><td class="wrap ev">' + evid(sv) + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+    }).join('');
     $('trend').innerHTML = res.indexes.map(function (x) {
       var s = state.series.filter(function (q) { return q.name === x.name; })[0];
       return '<div><h3>' + esc(x.name) + ' <small class="sub">기간 ' + pct(x.stats.rate) + '</small></h3>' + trendChart(s, res.period, x.stats) + '</div>';
@@ -398,9 +430,9 @@
     XLSX.writeFile(wb, '원소재단가영향_' + state.res.period.start + '_' + state.res.period.end + '.xlsx');
   }
   function sampleXlsx() {
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(E.sampleIndexAoa()), 'Index');
-    XLSX.writeFile(wb, '원자재Index_예제.xlsx');
+    var B = E.sampleBook(), wb = XLSX.utils.book_new();
+    B.names.forEach(function (n) { var ws = XLSX.utils.aoa_to_sheet(B.sheets[n]); ws['!merges'] = B.merges[n]; XLSX.utils.book_append_sheet(wb, ws, n); });
+    XLSX.writeFile(wb, '원자재가격동향_예제(가상).xlsx');
   }
   function callAI(key, btn) {
     var p = key.split('-'), L = state.res.items[+p[0]].lines[+p[1]];
@@ -436,7 +468,7 @@
     $('p-start').value = S.period.start; $('p-end').value = S.period.end;
     $('draw-status').innerHTML = '<div class="ok">예제 도면 3장(1장은 스캔)과 예제 Index 엑셀을 불러왔습니다 — 실제 사내 데이터가 아닙니다.</div>';
     renderDraws(); renderItems();
-    loadBook({ file: S.indexFile, names: ['Index'], sheets: { Index: S.indexAoa } });
+    loadBook({ file: S.indexFile, names: S.indexBook.names, sheets: S.indexBook.sheets });
   });
   $('btn-add').addEventListener('click', function () { state.items.push(E.blankItem('i' + (++state.seq))); renderItems(); update(); $('s-items').scrollIntoView(); });
   $('btn-sample-xlsx').addEventListener('click', sampleXlsx);

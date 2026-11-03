@@ -159,7 +159,7 @@ ok(/10% 넘게 다릅니다/.test(dis.review.join()), '중량 × 단가와 원�
 // 기간 · 일괄 · 내보내기
 ok(C.checkPeriod({ start: '2025-05', end: '2022-03' }).length === 1 && C.checkPeriod({ start: '2022-03', end: '2025-05' }).length === 0, '기간 순서 검사');
 ok(!C.analyze({ items: [], index: { series: [] }, period: PP }).ok, 'Index 가 없으면 분석하지 않는다');
-var res = C.analyze({ items: S.items, index: { series: C.buildSeries(S.indexAoa, ins, '예제').series }, period: S.period });
+var res = C.analyze({ items: S.items.slice(0, 3), index: { series: C.buildSeries(S.indexAoa, ins, '예제').series }, period: S.period });
 var est = res.items[2].lines[0].match;
 eq([res.items.length, res.items[0].lines[0].match.status, res.items[1].lines[0].match.status, est.status, est.candidates.length], [3, 'exact', 'exact', 'estimate', 3], '예제: 정확 2 · 추정 1(후보 3개)');
 eq(res.items[1].lines[0].stats.end.m, '2025-04', '예제: 특수강 2025-05 가 비어 2025-04 값 사용');
@@ -172,6 +172,72 @@ eq(mrow.length, 2, '가격변동 시트에 분석 기간 월별 원자료');
 ok(/대체 지표/.test(sh['Index매칭'][3].join()), '추정 줄에 대체 지표 주의 문구');
 var prompt = C.aiPrompt('S45C', ['열연강판', '냉연강판']);
 ok(/S45C/.test(prompt) && /냉연강판/.test(prompt) && !/DWG|BRK-2611/.test(prompt), 'AI 에는 재질명과 Index 이름만 보낸다');
+
+
+// ───── v1.1 실무 통합문서(머리 블록) 형식 ─────
+var B = C.sampleBook(), BI = C.inspectBook(B);
+function shOf(n) { return BI.sheets.filter(function (x) { return x.sheet === n; })[0]; }
+function col(n, letter) { return shOf(n).columns.filter(function (c) { return c.letter === letter; })[0]; }
+var steel = shOf('철판');
+eq([steel.kind, steel.firstRow, steel.dateWidth, steel.columns.length], ['block', 9, 2, 5], '머리 블록 인식 — 데이터 10행부터 · 연·월 두 칸 · 값 열 5개');
+eq([steel.skipped.rate, steel.skipped.quarter], [5, 1], '증감률 열 5개 · 분기 열 1개를 건너뛴다');
+eq(steel.columns.map(function (c) { return c.letter; }), ['D', 'F', 'H', 'J', 'L'], '단위가 빈 숫자 열(증감률)은 Index 후보가 아니다');
+eq([col('철판', 'F').item, col('철판', 'F').region, col('철판', 'F').unit], ['냉연강판(CR)', '중국', 'RMB/ton'], '가로 병합 품목명을 오른쪽 열이 물려받는다');
+eq(col('철판', 'L').name, '후판 · SS400 20t · 유통가(가상) · 한국 · KRW/kg', 'Index 이름 = 품목 · 규격 · 기준 · 지역 · 단위');
+ok(steel.newestFirst, '최신 월이 위인 시트를 알아본다');
+var BB = C.buildBook(B, BI, 'x.xlsx');
+function sr(re) { return BB.series.filter(function (x) { return re.test(x.name); })[0]; }
+var plate = sr(/^후판/);
+eq([plate.points[0].m, plate.points[plate.points.length - 1].m, plate.points.length], ['2020-01', '2026-10', 82], '최신이 위인 데이터를 오래된 순으로 정렬');
+eq(plate.points.filter(function (p) { return p.m === '2026-09'; })[0].v, B.sheets['철판'][10][11], '연이 위 행에만 있어도(세로 병합) 아래 행이 물려받는다');
+var bar = shOf('특수강,환봉');
+eq([bar.skipped.quarter, bar.columns[0].letter], [0, 'C'], '분기 열이 없는 시트는 C 가 바로 값');
+eq([col('비철금속', 'E').source, col('비철금속', 'E').spec, col('비철금속', 'E').unit], ['가상 자료', '전기동', 'KRW/kg(환산)'], '줄 순서가 달라도(비철 6행 출처) A열 낱말로 찾는다 · 원화 열이 출처를 물려받는다');
+eq([col('비철금속', 'D').role, col('비철금속', 'E').role], ['skip', 'index'], '같은 금속의 USD/ton ↔ KRW/kg 짝은 원화 열이 기본');
+eq([col('특수강,환봉', 'I').role, col('특수강,환봉', 'I').inhouse], ['ref', true], '출처가 구매팀인 열은 사내 구매가 → 참고 계열');
+eq([shOf('환율').sheetKind, shOf('환율').columns.map(function (c) { return c.role; }).join()], ['fx', 'skip,skip'], '환율 시트는 환산용(기본 제외)');
+var pmiS = sr(/^China/);
+eq([shOf('제조업 PMI').dateWidth, pmiS.points[pmiS.points.length - 1].m, pmiS.role, shOf('제조업 PMI').columns.length], [1, '2026-05', 'skip', 3], 'PMI: 「2026-5」 날짜 · 지역 이름 · 기본 제외');
+eq(C.inspectBlock([['제목'], ['품목', '', '', 'A'], ['상세\n출처', '', '', 's'], ['단 위', '', '', 'KRW/kg'], ['2026년', '1월', '26.1Q', 10], ['', '2월', '26.1Q', '12,0']]).columns[0].detail, 's', '칸 안 줄바꿈 · 띄어 쓴 낱말도 머리 줄로 읽는다');
+var bad = C.buildBlockSeries([['제목'], ['품목', '', 'A'], ['단위', '', 'KRW/kg'], ['2026년', '2월', 10], ['', '1월', '확인중']], C.inspectBlock([['제목'], ['품목', '', 'A'], ['단위', '', 'KRW/kg'], ['2026년', '2월', 10], ['', '1월', '확인중']], 's'));
+ok(bad.issues.length === 1 && /숫자가 아님/.test(bad.issues[0].msg), '값 칸의 글자는 그 달을 비우고 알린다');
+var simple = C.inspectBook({ names: ['Index'], sheets: { Index: C.sampleIndexAoa() } }).sheets[0];
+eq([simple.kind, simple.columns.filter(function (c) { return c.role === 'index'; }).length], ['simple', 6], 'v1.0 단순 표(날짜 열 + Index 열)도 그대로 읽는다');
+
+// 규격 재질 · 계열 일치
+eq(['SS275 마환봉 Φ31~80', 'STS 304 CR 2.0mm', 'SMxxC Φ260~350', 'Q235 1mm', 'SCRxxx Φ25~160', 'SM355A', '페로몰리브덴'].map(C.gradeTokens),
+  [['SS275'], ['STS304'], ['SMXXC'], ['Q235'], ['SCRXXX'], ['SM355A'], []], '규격 글자에서 재질 기호만 뽑는다(치수는 빼고)');
+eq(['SCM440H (Q/T)', 'S45C', 'SUS 304', 'SM45C', '특수강봉강'].map(C.gradeOf), ['SCM440', 'SM45C', 'STS304', 'SM45C', ''], '비교용 표준 표기(H · S/SM · SUS/STS)');
+var PP2 = { start: '2022-03', end: '2025-05' };
+var mg = C.matchIndex('hot', BB.series, PP2, { grade: 'SS400' });
+eq([mg.status, /^후판/.test(mg.chosen)], ['grade', true], 'SS400 → 규격 칸이 SS400 인 후판(열연 · Q235 를 고르지 않는다)');
+var mw = C.matchIndex('carbon', BB.series, PP2, { grade: 'SM45C' });
+eq([mw.status, /SMxxC/.test(mw.chosen)], ['series', true], 'SM45C ↔ SMxxC 는 계열 일치');
+var ma = C.matchIndex('alloy', BB.series, PP2, { grade: 'SCM440' });
+eq([ma.status, /SCRxxx/.test(ma.chosen), /SCM440/.test(ma.refHint.join())], ['exact', true, true], 'SCRxxx 는 SCM440 을 담지 않는다 · 사내 구매가 SCM440 은 Index 가 아니라 참고 계열로 알려 준다');
+var two = [{ name: 'A중국', family: 'hot', role: 'index', grades: ['SS400'], points: plate.points, meta: { region: '중국', unit: 'RMB/ton' } }, { name: 'B한국', family: 'hot', role: 'index', grades: ['SS400'], points: plate.points, meta: { region: '한국', unit: 'KRW/kg' } }];
+var mp2 = C.matchIndex('hot', two, PP2, { grade: 'SS400' });
+eq([mp2.chosen, mp2.alts, /지역/.test(mp2.notes.join())], ['B한국', ['A중국'], true], '같은 재질이 여럿이면 한국 · KRW/kg 우선, 고른 이유를 남긴다');
+two[0].meta = { region: '한국', unit: 'KRW/kg' };
+eq(C.matchIndex('hot', two, PP2, { grade: 'SS400' }).status, 'multi', '지역 · 단위까지 같으면 고르지 않는다');
+
+// 원화 환산(선택)
+var cuUsd = Object.assign({}, sr(/^구리.*USD/), { role: 'index' });
+var fxr = C.fxConvert(BB.series.map(function (x) { return x.name === cuUsd.name ? cuUsd : x; }));
+var cv = fxr.series.filter(function (x) { return x.converted && /^구리/.test(x.name); })[0], cuK = sr(/^구리.*KRW/);
+var m5 = function (x) { return x.points.filter(function (p) { return p.m === '2026-05'; })[0].v; };
+near(m5(cv) / 1000, m5(cuK), 0.06, 'USD/ton × 환율 ÷ 1000 = 같은 통합문서의 KRW/kg(환산)');
+eq([cv.meta.unit, cv.points[cv.points.length - 1].m, /환율이 없는 달 4개/.test(fxr.notes.join())], ['KRW/ton(환산)', '2026-05', true], '환산 단위 표시 · 환율이 없는 달은 빼고 알린다');
+ok(/알 수 없어/.test(C.fxConvert([{ name: 'X', role: 'index', points: [], meta: { unit: 'USD/bbl', kind: 'material' } }, { name: 'USD', role: 'skip', points: [], meta: { kind: 'fx' } }]).notes.join()), '단위를 모르면 환산하지 않는다');
+
+// 예제(통합문서)로 끝까지
+var S2 = C.sample(), RB = C.buildBook(S2.indexBook, C.inspectBook(S2.indexBook), S2.indexFile);
+var R2 = C.analyze({ items: S2.items, index: { series: RB.series }, period: S2.period });
+eq(R2.items.map(function (r) { return r.lines[0].match.status; }), ['grade', 'exact', 'series', 'estimate'], '예제: 규격 일치 · 계열(재질) 일치 · 계열 일치(SMxxC) · 추정');
+eq(R2.items[1].lines[0].stats.end.m, '2025-04', '예제: SCRxxx 2025-05 가 비어 2025-04 값 사용');
+var PS = C.exportSheets(R2)['가격변동'];
+eq([PS[0][0], PS[0][4]], ['단위', '출처'], '가격변동 시트는 단위 · 출처 칸부터');
+ok(C.exportSheets(R2)['Index매칭'].some(function (r) { return /가상 자료/.test(r.join()); }), 'Index매칭 시트에 적용 Index 출처');
 
 console.log('\n규칙 통과 ' + passed + ' · 실패 ' + failed);
 process.exit(failed ? 1 : 0);

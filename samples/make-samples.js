@@ -37,3 +37,11 @@ E.SAMPLE_DRAWINGS.forEach(function (d, i) {
   fs.writeFileSync(f, pdf(d.lines, SHAPES[i]));
   console.log(f);
 });
+
+// 가짜 원자재 가격 통합문서(실무 「원자재 가격 동향」 형식 흉내 — 값 · 출처 · 주소는 지어낸 것)
+var XLSX = require('../lib/xlsx.full.min.js');
+var B = E.sampleBook(), wb = XLSX.utils.book_new();
+B.names.forEach(function (n) { var ws = XLSX.utils.aoa_to_sheet(B.sheets[n]); ws['!merges'] = B.merges[n]; XLSX.utils.book_append_sheet(wb, ws, n); });
+var xf = path.join(__dirname, 'index-workbook_sample.xlsx');
+fs.writeFileSync(xf, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));   // 이 빌드의 writeFile 은 node 에서 fs 를 못 찾는다
+console.log(xf);

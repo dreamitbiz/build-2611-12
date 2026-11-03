@@ -88,3 +88,14 @@ svg .wl{font-size:10.5px; font-weight:600;}
 svg .conn{stroke:#9aa9b8; stroke-dasharray:3 3;}
 .legend{display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; font-size:12.5px; color:var(--sub); margin-top:6px;}
 .legend .sw{display:inline-block; width:16px; height:3px; margin-right:6px; vertical-align:middle;}
+/* v1.1 — 통합문서 매핑 · 근거 · 단위별 표 */
+#map{max-height:520px;}
+#map tr.sheethead td{background:#eef3f8; white-space:normal; font-size:13px; position:sticky; top:37px;}
+#map td.wrap{min-width:240px;}
+td.ev,.ev{font-size:12px; color:var(--sub); white-space:normal; min-width:200px;}
+td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}
+.evid{font-size:13px; color:var(--sub);}
+.unitgrp{margin-top:10px;} .unithead{font-size:13.5px; margin:4px 0 6px;}
+label.chk{display:flex; gap:8px; align-items:center; font-size:13.5px; color:var(--ink); margin:4px 0 10px;}
+#price{border:0; max-height:none; overflow:visible; background:none;}
+#map select[data-r=role]{min-width:150px;} #map select[data-r=family]{min-width:150px;}

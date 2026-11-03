@@ -59,10 +59,10 @@
   <div class="btnrow">
     <button class="btn primary" id="btn-sample">예제로 해보기</button>
     <button class="btn" id="btn-add">품목 직접 추가</button>
-    <button class="btn" id="btn-sample-xlsx">예제 Index 엑셀 내려받기</button>
+    <button class="btn" id="btn-sample-xlsx">예제 Index 통합문서 내려받기</button>
   </div>
-  <p class="sub" style="margin-top:10px">예제 데이터는 실제 사내 데이터가 아닙니다 — 가짜 도면 3장(그중 1장은 글자 없는 스캔)과 가짜 Index 6종(2022-01~2025-12)입니다.
-    예제 도면 PDF: <a href="samples/BRK-2611-A_bracket.pdf">BRK-2611-A</a> · <a href="samples/PIN-2611-B_pin.pdf">PIN-2611-B</a> · <a href="samples/BSH-2611-C_scan.pdf">BSH-2611-C(스캔)</a></p>
+  <p class="sub" style="margin-top:10px">예제 데이터는 실제 사내 데이터가 아닙니다 — 가짜 도면 3장(그중 1장은 글자 없는 스캔)과 가짜 원자재 가격 통합문서(시트 5장 · 2020-01~2026-10, 출처 「가상 자료」)입니다.
+    예제 도면 PDF: <a href="samples/BRK-2611-A_bracket.pdf">BRK-2611-A</a> · <a href="samples/PIN-2611-B_pin.pdf">PIN-2611-B</a> · <a href="samples/BSH-2611-C_scan.pdf">BSH-2611-C(스캔)</a> · 예제 통합문서: <a href="samples/index-workbook_sample.xlsx">index-workbook_sample.xlsx</a></p>
   <div id="draw-status"></div>
   <div id="draws" class="draws"></div>
 </section>
@@ -76,19 +76,19 @@
 
 <section id="s-index" class="card" hidden>
   <h2 style="margin-top:0">3. 원자재 Index 엑셀 · 분석 기간</h2>
-  <p class="sub">엑셀에 있는 Index 만 씁니다. 인터넷 시세나 다른 가격은 쓰지 않습니다. 열 위치·시트가 달라도 아래 표에서 날짜 열과 Index 열을 고르면 됩니다.</p>
+  <p class="sub">엑셀에 있는 Index 만 씁니다. 인터넷 시세나 다른 가격은 쓰지 않습니다. 열마다 이름 · 단위 · 출처를 읽어 아래 표에 보여 줍니다. 역할(Index · 참고 계열 · 쓰지 않음)과 재질 계열을 확인하고 고치세요.
+    단위가 비어 있는 숫자 열(전월 대비 증감률)과 분기 열은 Index 로 쓰지 않습니다.</p>
   <label class="drop slim" id="xdrop">
     <input type="file" id="xfile" accept=".xlsx,.xls,.csv">
     <b>Index 엑셀(.xlsx · .csv)을 끌어다 놓거나 눌러서 고르세요</b>
-    <span>날짜 열 1개 + Index 열 여러 개 · 일·주 단위 값은 월평균으로 맞춥니다</span>
+    <span>시트 여러 장을 한 번에 읽습니다 · 머리 블록(Item · 지역 · 기준 · 단위 · 규격 · 출처) 형식과 「날짜 열 + Index 열」 형식 모두 · 일·주 단위 값은 월평균</span>
   </label>
   <div class="form">
-    <label>시트 <select id="sheet"></select></label>
-    <label>날짜 열 <select id="datecol"></select></label>
     <label>분석 시작월 <input type="month" id="p-start" value="2022-03"></label>
     <label>분석 종료월 <input type="month" id="p-end" value="2025-05"></label>
     <label>설명 허용 차이(기준 단가의 %) <input type="number" id="tol" value="1" min="0" step="0.5"></label>
   </div>
+  <label class="chk"><input type="checkbox" id="fx" disabled> USD · RMB 단위 Index 를 같은 통합문서의 환율 시트로 원화 환산해 쓰기(선택 · 바꾼 값은 「계산」) </label>
   <div class="tablewrap" id="map"></div>
   <div id="index-err"></div>
   <div id="index-status"></div>
