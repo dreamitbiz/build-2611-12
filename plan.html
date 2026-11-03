@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>기획서 — 도면 기반 원소재 단가 영향 분석</title>
+<meta name="robots" content="index,follow">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<style>
+.plan-figs figure{margin:0 0 22px;} .plan-figs img{width:100%;height:auto;border:1px solid var(--line);border-radius:10px;background:#fff;}
+.plan-figs figcaption{font-size:13px;color:var(--sub);text-align:center;margin-top:6px;}
+.plan td{white-space:normal;} .plan td .btn{min-height:36px;white-space:nowrap;}
+h3{font-size:15px;margin:16px 0 6px;} main ul{margin:0 0 10px 20px;}
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="주요 메뉴">
+  <div class="topnav-inner">
+    <a class="topnav-brand" href="index.html">도면 기반 원소재 단가 영향 분석 <small>build-2611-12 · 기획 양재현</small></a>
+    <ul class="topnav-links">
+      <li><a href="index.html">도구</a></li>
+      <li><a href="guide.html">사용법</a></li>
+      <li><a href="plan.html" class="active" aria-current="page">기획서</a></li>
+    </ul>
+  </div>
+</nav>
+<header class="hero"><div class="wrap">
+  <div class="eyebrow">생성형 AI 업무자동화 전문가과정 · 2차수 · 프로젝트 12 · 기획서 v1.0</div>
+  <h1>도면 기반 원소재 단가 영향 분석 기획서</h1>
+  <p>도면 PDF 에서 재질·치수·중량을 읽고, 올린 원자재 Index 엑셀로 분석 기간의 가격 변동률을 구해 소재 원가 × 변동률만큼의 제품 단가 영향을 계산하는 브라우저 도구입니다. 맞는 Index 가 없으면 같은 계열 후보를 가격 움직임으로 비교해 추정으로 보여 줍니다.</p>
+</div></header>
+<main><div class="wrap">
+<div class="card">
+  <h2 style="margin-top:0">기획서 내려받기</h2>
+  <p class="sub">파이프라인 · 아키텍처 · 와이어프레임 · 개발일지가 들어간 워드 문서입니다. 버전마다 따로 남깁니다.</p>
+  <div class="tablewrap plan"><table><thead><tr><th>버전</th><th>날짜</th><th>바뀐 점</th><th>파일</th></tr></thead><tbody><tr><td><b>v1.0</b></td><td>2026-11-03</td><td>첫 판 — 도면 보조 추출·품목 원가 구성·Index 엑셀 매핑·정확/추정 매칭·기간 변동·단가 영향·검증·엑셀 보고서 / 기획서 워드 판·파이프라인·아키텍처·와이어프레임 추가</td><td><a class="btn primary" href="docs/기획서/build-2611-12_양재현_도면기반원소재단가영향분석_기획서_v1.0.docx" download>워드 내려받기</a></td></tr></tbody></table></div>
+</div>
+<div class="card plan">
+  <h2 style="margin-top:0">요구사항과 구현</h2>
+  <div class="tablewrap"><table><thead><tr><th>기획서 요구</th><th>구현</th></tr></thead><tbody><tr><td>도면 PDF 업로드 · 재질·규격·사용량 추출</td><td>pdf.js 동봉, 표제란 글자에서 후보와 출처 줄(보조 추출), 스캔은 직접 입력</td></tr><tr><td>Index 엑셀 업로드, 열·시트가 달라도 매칭</td><td>시트·날짜 열 고르기, 열마다 역할(Index·참고 계열·제외)과 재질 계열</td></tr><tr><td>정확 일치 Index 우선, 없으면 가격 움직임으로 유사 Index</td><td>같은 계열 후보 × 월간 변동률 상관 → 점수, 후보 3개 · 근거 · 신뢰도 · 고르기</td></tr><tr><td>유사성 낮으면 담당자 확인, 없으면 분석 불가</td><td>추정은 늘 담당자 확인, 후보 없음·재질 불명은 분석 불가, 여러 Index 일치는 선택 전 계산 안 함</td></tr><tr><td>시작·종료일 데이터 없으면 가까운 관측일 + 날짜 표시</td><td>가장 가까운 이전 월 사용, 사용 월 표시</td></tr><tr><td>소재 규격·절단 여유·수율·스크랩 회수</td><td>소재 규격 + 절단 여유 → 투입 중량, 유효 중량 = 투입 − 스크랩 × 회수율, 가정 기본값 표시</td></tr><tr><td>원가 증감액·영향률·소재 합산·가공비 등 별도</td><td>소재 원가 × 변동률, 단가 대비 영향률, 소재 줄 합산, 가공·인건·경비 분리</td></tr><tr><td>결과 검증 · 엑셀 보고서</td><td>설명 안 되는 차이 · 소재 하락·단가 상승 표시, 엑셀 6시트</td></tr></tbody></table></div>
+</div>
+<div class="card plan-figs"><h2 style="margin-top:0">그림으로 보기</h2><figure><img src="docs/img/pipeline.png" alt="처리 흐름(파이프라인)" loading="lazy"><figcaption>처리 흐름(파이프라인)</figcaption></figure><figure><img src="docs/img/architecture.png" alt="구성(아키텍처)" loading="lazy"><figcaption>구성(아키텍처)</figcaption></figure><figure><img src="docs/img/wireframe-1.png" alt="와이어프레임 — 도면 · 품목 · Index 화면" loading="lazy"><figcaption>와이어프레임 — 도면 · 품목 · Index 화면</figcaption></figure><figure><img src="docs/img/wireframe-2.png" alt="와이어프레임 — 매칭 · 결과 화면" loading="lazy"><figcaption>와이어프레임 — 매칭 · 결과 화면</figcaption></figure><figure><img src="docs/img/screen.png" alt="실제 화면(예제 데이터)" loading="lazy"><figcaption>실제 화면(예제 데이터)</figcaption></figure></div>
+<div class="card"><h2 style="margin-top:0">개발일지</h2><h3>2026-11-03 · 첫 판</h3><ul><li>패들릿 양재현 기획(도면 기반 원소재 가격 변동 · 제품 단가 영향 분석)을 작업 지시서(CLAUDE.md)로 옮기고 구현</li><li>계산 엔진 costidx.js — 재질 동의어, 도면 글자 추출, 중량, Index 읽기, 기간 값, 상관, 매칭, 단가 영향, 엑셀 시트</li><li>화면 — 보조 추출 · 품목 편집 · 매핑 표 · 매칭 카드 · 추이 · 폭포형 · 엑셀</li><li>계산 테스트 84 · 화면 테스트 30 통과</li></ul></div>
+</div></main>
+<footer><div class="wrap">생성형 AI 업무자동화 전문가과정 · 2차수 · 프로젝트 12 · 기획 양재현 · <a href="https://aebonlee.github.io/build-2611-00/">2차수 프로젝트 총괄</a></div></footer>
+</body>
+</html>
